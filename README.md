@@ -69,7 +69,12 @@ tasks run at once; the cluster is shared, so use it for big submissions.
 (`--nodes 17-18`, `--nodes 17,18` or `--nodes mu2e-mc1-worker-17`), e.g. the
 faster Xeon nodes 17-18 instead of the Opteron nodes 02-16. The token is then
 installed only on those nodes. `resubmit` keeps the submission's `--nodes`
-unless given its own (`--nodes all` lifts it).
+unless given its own (`--nodes all` lifts it). `--exclude` keeps tasks off the
+given nodes (same syntax; `resubmit --exclude none` lifts it), alone or with
+`--nodes`. Measured with a torch CPU training step (2026-12-04, 8 threads):
+the Opterons 02-16 are ~3.2x slower than mu2esrv01, the Xeons 17-18 ~1.25x,
+and 4 threads on 17-18 are as fast as 8, so several 4-CPU tasks per Xeon node
+use them best.
 `--dry-run` prints the batch script header without submitting.
 
 ## Your own code (`--tarball`)

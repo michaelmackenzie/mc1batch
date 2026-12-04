@@ -144,25 +144,28 @@ def node_names(spec: str) -> list[str]:
 
 def prepare_nodes(m: dict) -> None:
     """Install the token on the nodes the tasks may run on, and exclude every other node of the partition (with
-    --nodes) and the nodes where the install failed. Slurm's own --nodelist would make each task ask for all of
-    the listed nodes, so the restriction is an --exclude of the rest."""
+    --nodes or --exclude) and the nodes where the install failed. Slurm's own --nodelist would make each task ask
+    for all of the listed nodes, so the restriction is an --exclude of the rest."""
     usable = nodes()
     want = m["resources"].get("nodes")
-    if not want:
+    skip = m["resources"].get("exclude") or []
+    if not want and not skip:
         m["_exclude"] = push_token(usable)
         return
     every = submit_host(f"sinfo -h -N -p {PARTITION} -o '%N'").stdout.split()
-    unknown = [n for n in want if n not in every]
-    if unknown:
-        die(f"--nodes: not in partition {PARTITION}: {' '.join(unknown)}")
-    use = [n for n in usable if n in want]
+    for opt, lst in (("--nodes", want or []), ("--exclude", skip)):
+        unknown = [n for n in lst if n not in every]
+        if unknown:
+            die(f"{opt}: not in partition {PARTITION}: {' '.join(unknown)}")
+    use = [n for n in usable if (not want or n in want) and n not in skip]
     if not use:
-        die(f"--nodes: none of {' '.join(want)} is usable now (down or drained)")
-    if len(use) < len(want):
-        info(f"--nodes: not usable now, skipped: {' '.join(n for n in want if n not in use)}")
+        die("no usable node left: " + (f"--nodes {' '.join(want)}" if want else "all") + " minus --exclude "
+            f"{' '.join(skip) or '-'}, among the nodes up now")
+    if want and len([n for n in want if n not in skip]) > len(use):
+        info(f"--nodes: not usable now, skipped: {' '.join(n for n in want if n not in use and n not in skip)}")
     bad = push_token(use)
     if len(bad) == len(use):
-        die("the token could not be installed on any of the --nodes")
+        die("the token could not be installed on any of the allowed nodes")
     m["_exclude"] = sorted(set(every) - set(use)) + bad
     info(f"tasks restricted to {' '.join(n for n in use if n not in bad)}")
 
@@ -500,7 +503,8 @@ def cmd_submit(a) -> None:
         "nevents": a.nevents, "seed": a.seed, "files_per_job": a.files_per_job,
         "dataset": a.dataset, "ntasks": ntasks, "ninputs": len(inputs),
         "resources": {"cpus": a.cpus, "mem": a.mem, "time": a.time, "max_running": a.max_running,
-                      "nodes": node_names(a.nodes) if a.nodes else None},
+                      "nodes": node_names(a.nodes) if a.nodes else None,
+                      "exclude": node_names(a.exclude) if a.exclude else None},
         "_job_files": job_files, "_inputs": inputs,
     }
     info(f"{a.name}: {ntasks} tasks running {exe} ({mode}"
@@ -644,6 +648,8 @@ def cmd_resubmit(a) -> None:
         m["resources"]["mem"] = a.mem
     if a.nodes:
         m["resources"]["nodes"] = None if a.nodes == "all" else node_names(a.nodes)
+    if a.exclude:
+        m["resources"]["exclude"] = None if a.exclude == "none" else node_names(a.exclude)
     prepare_nodes(m)
     submit_tasks(m, tasks, jid)
     write_manifest({k: v for k, v in m.items() if not k.startswith("_")})
@@ -791,6 +797,7 @@ def main() -> None:
     s.add_argument("--max-running", type=int, help="limit concurrently running tasks")
     s.add_argument("--nodes", help="run only on these nodes: comma-separated names or worker numbers/ranges, "
                    "e.g. '17-18' (default: any usable node)")
+    s.add_argument("--exclude", help="never run on these nodes (same syntax as --nodes), e.g. '02-05'")
     s.add_argument("--dry-run", action="store_true", help="print the batch script header and stop")
     s.set_defaults(func=cmd_submit)
 
@@ -810,6 +817,7 @@ def main() -> None:
     s.add_argument("--time")
     s.add_argument("--mem")
     s.add_argument("--nodes", help="run only on these nodes (as for submit; 'all' lifts the submission's --nodes)")
+    s.add_argument("--exclude", help="never run on these nodes (as for submit; 'none' lifts the submission's --exclude)")
     s.set_defaults(func=cmd_resubmit)
 
     s = sub.add_parser("token", help="refresh the bearer token on every node")
